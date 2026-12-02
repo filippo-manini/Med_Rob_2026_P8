@@ -91,6 +91,7 @@ def train_model(
     lr=1e-3,
     use_all_modes=True
 ):
+    # Hardware selection and directory setup
     os.makedirs(save_dir, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"[TRAIN] Using device: {device}")
@@ -112,6 +113,7 @@ def train_model(
     y_train_scaled = scaler_y.fit_transform(y_train)
     y_val_scaled = scaler_y.transform(y_val)
 
+    # Shuffle and batch the data for training (to prevent overfitting and improve generalization)
     train_loader = DataLoader(
         TensorDataset(torch.tensor(X_train_scaled, dtype=torch.float32),
                       torch.tensor(y_train_scaled, dtype=torch.float32)),
@@ -126,28 +128,31 @@ def train_model(
     )
 
     model = HybridCatheterNN(input_dim=X.shape[1], output_dim=3).to(device)
-    criterion = nn.HuberLoss(delta=1.0)  # Robust against Aurora magnetic spikes
-    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
-    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=15)
+    criterion = nn.HuberLoss(delta=1.0)  # Measures the difference between predicted and target values, robust to outliers
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4) # AdamW optimizer with weight decay for regularization
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=15) # Reduce learning rate when a metric has stopped improving
 
     best_val_loss = float('inf')
     best_model_path = os.path.join(save_dir, "hybrid_nn_best.pt")
 
+    # Training loop
+    # Each epoch is a full loop over the dataset, consisting on a training phase and a validation phase. 
+    # The model is trained on the training data and evaluated on the validation data to monitor its performance.
     for epoch in range(1, epochs + 1):
-        model.train()
+        model.train() # Activate drpout (to prevent overfitting) and batch normalization layers for training.
         train_loss = 0.0
         for bx, by in train_loader:
             bx, by = bx.to(device), by.to(device)
             optimizer.zero_grad()
             pred = model(bx)
-            loss = criterion(pred, by)
+            loss = criterion(pred, by) # Compute the loss between the predicted and target values using Huber loss
             loss.backward()
-            optimizer.step()
+            optimizer.step() # Update the model weights of the neural network based on the computed gradients to minimize the loss function
             train_loss += loss.item() * len(bx)
         train_loss /= len(X_train)
 
         # Validation
-        model.eval()
+        model.eval() # Deactivate dropout
         val_loss = 0.0
         val_preds = []
         with torch.no_grad():
@@ -160,9 +165,13 @@ def train_model(
         scheduler.step(val_loss)
 
         # Compute real physical error in mm on validation set
-        val_preds_mm = scaler_y.inverse_transform(np.vstack(val_preds))
+        val_preds_mm = scaler_y.inverse_transform(np.vstack(val_preds)) # val_loss is computed on scaled values, but we want to report RMSE in physical units (mm)
         rmse_mm = np.sqrt(np.mean((val_preds_mm - y_val) ** 2))
 
+        # Save the best model based on validation loss
+        # If in the current epoch, the validation loss is lower than the best validation loss seen so far, 
+        # we update the best validation loss and save the model's state dictionary to a file. 
+        # This allows us to keep track of the best performing model during training.
         if val_loss < best_val_loss:
             best_val_loss = val_loss
             torch.save(model.state_dict(), best_model_path)
