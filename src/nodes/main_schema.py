@@ -52,7 +52,7 @@ def is_too_close(candidate_q, visited_list, radii):
     return np.any(normalized_dists < 1.0)
 
 
-def compute_coverage_from_csv(csv_path, limits_min=(0, 0, -950), limits_max=(14000, 1400, 2050), grid_bins=(5, 4, 4), only_explore=False):
+def compute_coverage_from_csv(csv_path, limits_min=(0, 0, 0), limits_max=(5000, 900, 850), grid_bins=(6, 4, 4), only_explore=False):
     df = pd.read_csv(csv_path)
 
     if only_explore and 'mode' in df.columns:
@@ -81,21 +81,56 @@ def compute_coverage_from_csv(csv_path, limits_min=(0, 0, -950), limits_max=(140
     return coverage_pct, len(unique_voxels), total_voxels
 
 
+def get_calibration_attribute(processor):
+    """
+    Finds the 4x4 transformation matrix attribute inside AuroraProcessing.
+    """
+    for attr in ['T_base_aurora', 'T_aurora_base', 'base_matrix', 'calib_matrix', 'T_base']:
+        if hasattr(processor, attr):
+            val = getattr(processor, attr)
+            if isinstance(val, np.ndarray) and val.shape == (4, 4):
+                return attr, val
+    return None, None
+
+
 def main():
     # =========================================================================
-    # 1. INITIALIZE ROS NODES & MODULES
+    # 1. INITIALIZE ROS NODES & MODULES + CALIBRATION FLAG
     # =========================================================================
     #rp.init_node('timed_random_dataset_acquisition', anonymous=True)
     
     communicator = ArduinoCommunicator()
-    processor = AuroraProcessing(calibrated=False)
 
-    # =========================================================================
-    # 2. CALIBRATE BASE (IF IT IS FIRST TIME)
-    # =========================================================================
-    if not processor.flag_calibration_done:
-        print("[ERROR] Base calibration was not completed.")
-        return
+    calib_dir = os.path.join(os.path.dirname(__file__), 'calibration')
+    os.makedirs(calib_dir, exist_ok=True)
+    calib_file = os.path.join(calib_dir, 'base_calibration.npy')
+
+    use_saved_calib = False
+    if os.path.exists(calib_file):
+        choice = input(f"\n[CALIBRATION] Saved calibration found at '{calib_file}'. Use it? (y/n): ").strip().lower()
+        if choice == 'y':
+            use_saved_calib = True
+
+    if use_saved_calib:
+        saved_matrix = np.load(calib_file)
+        processor = AuroraProcessing(calibrated=True)
+        attr_name, _ = get_calibration_attribute(processor)
+        if attr_name is not None:
+            setattr(processor, attr_name, saved_matrix)
+        processor.flag_calibration_done = True
+        print(f"[CALIBRATION] Loaded saved calibration matrix:\n{saved_matrix}")
+    else:
+        print("[CALIBRATION] Starting new base calibration...")
+        processor = AuroraProcessing(calibrated=False)
+        if not processor.flag_calibration_done:
+            print("[ERROR] Base calibration was not completed.")
+            return
+        attr_name, calib_matrix = get_calibration_attribute(processor)
+        if calib_matrix is not None:
+            np.save(calib_file, calib_matrix)
+            print(f"[CALIBRATION] New calibration matrix saved to '{calib_file}':\n{calib_matrix}")
+        else:
+            print("[WARNING] Calibration completed, but no 4x4 matrix attribute was found to save.")
 
     # =========================================================================
     # 3. CREATE CSV
@@ -128,8 +163,8 @@ def main():
         visited_q = []  # Only stores points from EXPLORE mode
         
         # Physical workspace limits in motor steps
-        LIMITS_MIN = np.array([0, -400, -400])       # [INS_min, ML_min, AP_min]
-        LIMITS_MAX = np.array([5000, 400, 400])      # [INS_max, ML_max, AP_max]
+        LIMITS_MIN = np.array([0, 0, 0])             # [INS_min, ML_min, AP_min]
+        LIMITS_MAX = np.array([5000, 900, 850])      # [INS_max, ML_max, AP_max]
         
         # Exclusion radius per axis [INS, ML, AP] to force spatial variability
         EXCLUSION_RADII = np.array([150.0, 25.0, 25.0])
@@ -265,8 +300,12 @@ def main():
 
     print(f"\n[DONE] Time elapsed ({DURATION_SECONDS}s). Total valid samples collected: {valid_samples}.")
     
-    cov_all, visited_all, total = compute_coverage_from_csv(csv_file, only_explore=False)
-    cov_exp, visited_exp, _ = compute_coverage_from_csv(csv_file, only_explore=True)
+    cov_all, visited_all, total = compute_coverage_from_csv(
+        csv_file, limits_min=LIMITS_MIN, limits_max=LIMITS_MAX, grid_bins=(6, 4, 4), only_explore=False
+    )
+    cov_exp, visited_exp, _ = compute_coverage_from_csv(
+        csv_file, limits_min=LIMITS_MIN, limits_max=LIMITS_MAX, grid_bins=(6, 4, 4), only_explore=True
+    )
     print(f"[STATS] Workspace coverage (ALL):     {cov_all:.2f}% ({visited_all}/{total} regions)")
     print(f"[STATS] Workspace coverage (EXPLORE): {cov_exp:.2f}% ({visited_exp}/{total} regions)")
     
