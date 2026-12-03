@@ -81,18 +81,6 @@ def compute_coverage_from_csv(csv_path, limits_min=(0, 0, 0), limits_max=(5000, 
     return coverage_pct, len(unique_voxels), total_voxels
 
 
-def get_calibration_attribute(processor):
-    """
-    Finds the 4x4 transformation matrix attribute inside AuroraProcessing.
-    """
-    for attr in ['T_base_aurora', 'T_aurora_base', 'base_matrix', 'calib_matrix', 'T_base']:
-        if hasattr(processor, attr):
-            val = getattr(processor, attr)
-            if isinstance(val, np.ndarray) and val.shape == (4, 4):
-                return attr, val
-    return None, None
-
-
 def main():
     # =========================================================================
     # 1. INITIALIZE ROS NODES & MODULES + CALIBRATION FLAG
@@ -103,7 +91,7 @@ def main():
 
     calib_dir = os.path.join(os.path.dirname(__file__), 'calibration')
     os.makedirs(calib_dir, exist_ok=True)
-    calib_file = os.path.join(calib_dir, 'base_calibration.npy')
+    calib_file = os.path.join(calib_dir, 'base_calibration.npz')
 
     use_saved_calib = False
     if os.path.exists(calib_file):
@@ -112,28 +100,27 @@ def main():
             use_saved_calib = True
 
     if use_saved_calib:
-        saved_matrix = np.load(calib_file)
+        data = np.load(calib_file)
         processor = AuroraProcessing(calibrated=True)
-        attr_name, _ = get_calibration_attribute(processor)
-        if attr_name is not None:
-            setattr(processor, attr_name, saved_matrix)
+        processor.T_ndi_base = data['T_ndi_base']
+        processor.T_base_ndi_inv = data['T_base_ndi_inv']
         processor.flag_calibration_done = True
-        print(f"[CALIBRATION] Loaded saved calibration matrix:\n{saved_matrix}")
+        print(f"[CALIBRATION] Loaded saved T_ndi_base:\n{processor.T_ndi_base}")
     else:
         print("[CALIBRATION] Starting new base calibration...")
         processor = AuroraProcessing(calibrated=False)
         if not processor.flag_calibration_done:
             print("[ERROR] Base calibration was not completed.")
             return
-        attr_name, calib_matrix = get_calibration_attribute(processor)
-        if calib_matrix is not None:
-            np.save(calib_file, calib_matrix)
-            print(f"[CALIBRATION] New calibration matrix saved to '{calib_file}':\n{calib_matrix}")
-        else:
-            print("[WARNING] Calibration completed, but no 4x4 matrix attribute was found to save.")
+        np.savez(
+            calib_file,
+            T_ndi_base=processor.T_ndi_base,
+            T_base_ndi_inv=processor.T_base_ndi_inv
+        )
+        print(f"[CALIBRATION] New calibration saved to '{calib_file}':\n{processor.T_ndi_base}")
 
     # =========================================================================
-    # 3. CREATE CSV
+    # 2. CREATE CSV
     # =========================================================================
     log_dir = os.path.join(os.path.dirname(__file__), 'data_logs')
     os.makedirs(log_dir, exist_ok=True)
@@ -195,7 +182,7 @@ def main():
         valid_samples = 0
 
         # =====================================================================
-        # 4. START HYBRID ACQUISITION LOOP (GOVERNED BY TIME X)
+        # 3. START HYBRID ACQUISITION LOOP (GOVERNED BY TIME X)
         # =====================================================================
         while (time.time() - start_time) < DURATION_SECONDS and not rp.is_shutdown():
             
