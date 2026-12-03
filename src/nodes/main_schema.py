@@ -126,7 +126,7 @@ def main():
     os.makedirs(log_dir, exist_ok=True)
     csv_file = os.path.join(log_dir, f"nn_timed_dataset_{time.strftime('%Y%m%d_%H%M%S')}.csv")
 
-    DURATION_SECONDS = 300.0  # Example: 5 minutes (300 seconds)
+    DURATION_SECONDS = 1800.0  # Example: 5 minutes (300 seconds)
 
     with open(csv_file, mode='w', newline='') as f:
         writer = csv.writer(f)
@@ -150,8 +150,8 @@ def main():
         visited_q = []  # Only stores points from EXPLORE mode
         
         # Physical workspace limits in motor steps
-        LIMITS_MIN = np.array([0, 0, 0])             # [INS_min, ML_min, AP_min]
-        LIMITS_MAX = np.array([5000, 900, 850])      # [INS_max, ML_max, AP_max]
+        LIMITS_MIN = np.array([0, -900, -850])             # [INS_min, ML_min, AP_min]
+        LIMITS_MAX = np.array([5000, 0, 0])      # [INS_max, ML_max, AP_max]
         
         # Exclusion radius per axis [INS, ML, AP] to force spatial variability
         EXCLUSION_RADII = np.array([150.0, 25.0, 25.0])

@@ -321,6 +321,6 @@ class ArduinoCommunicator():
         ) + 0.1
         print(time_delay)
 
-        #rp.sleep(time_delay)
+        rp.sleep(time_delay)
         #print(time_delay)
         self.wait_for_arduino()

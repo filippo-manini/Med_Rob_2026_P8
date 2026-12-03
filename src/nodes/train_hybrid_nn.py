@@ -43,7 +43,7 @@ def load_and_prepare_data(csv_pattern="data_logs/nn_timed_dataset_*.csv", use_al
     if not files:
         raise FileNotFoundError(f"No CSV files found matching: {csv_pattern}")
 
-    # Load and concatenate all recorded sessions
+    # Load and concatenate all recorded sessionsp_reached
     df_list = [pd.read_csv(f) for f in files]
     df = pd.concat(df_list, ignore_index=True)
 

@@ -3,7 +3,7 @@
 <properties>
   <simple name="port" type="string">
     <description>Serial port to which the pose measurement system is connected. (/dev/ttySx)</description>
-    <value>/dev/ttyUSB1</value>
+    <value>/dev/ttyUSB0</value>
   </simple>
 
   <simple name="baudrate" type="long">
