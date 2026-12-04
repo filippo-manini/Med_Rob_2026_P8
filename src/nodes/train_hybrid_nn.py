@@ -14,7 +14,7 @@ from sklearn.preprocessing import StandardScaler
 
 # 1. NEURAL NETWORK ARCHITECTURE (MLP for Residual Displacement Compensation)
 class HybridCatheterNN(nn.Module):
-    def __init__(self, input_dim=18, output_dim=3):
+    def __init__(self, input_dim=21, output_dim=3):
         super().__init__()
         self.net = nn.Sequential(
             nn.Linear(input_dim, 128),
@@ -51,7 +51,16 @@ def load_and_prepare_data(
     if not files:
         raise FileNotFoundError(f"No valid CSV files found matching: {csv_pattern}")
 
-    df_list = [pd.read_csv(f) for f in files]
+    # Compute previous step increment (dq_{t-1}) per file before concatenating
+    # so transitions across separate recording sessions are not mixed.
+    df_list = []
+    for f in files:
+        df_file = pd.read_csv(f)
+        df_file[['prev_delta_ins', 'prev_delta_ml', 'prev_delta_ap']] = (
+            df_file[['delta_ins', 'delta_ml', 'delta_ap']].shift(1).fillna(0.0)
+        )
+        df_list.append(df_file)
+
     df = pd.concat(df_list, ignore_index=True)
 
     if not use_all_modes and 'mode' in df.columns:
@@ -63,30 +72,31 @@ def load_and_prepare_data(
         print(f"[DATA] Mode distribution: {df['mode'].value_counts().to_dict()}")
 
     # Extract columns
-    p_start = df[['p_start_x', 'p_start_y', 'p_start_z']].values          # (N, 3) [mm]
+    p_start = df[['p_start_x', 'p_start_y', 'p_start_z']].values                # (N, 3) [mm]
     J_flat = df[['J11', 'J12', 'J13',
                  'J21', 'J22', 'J23',
-                 'J31', 'J32', 'J33']].values                             # (N, 9)
-    dq_steps = df[['delta_ins', 'delta_ml', 'delta_ap']].values           # (N, 3) [steps]
-    p_reached = df[['p_reached_x', 'p_reached_y', 'p_reached_z']].values  # (N, 3) [mm]
-    current_q = df[['current_ins', 'current_ml', 'current_ap']].values    # (N, 3) [steps]
+                 'J31', 'J32', 'J33']].values                                   # (N, 9)
+    dq_steps = df[['delta_ins', 'delta_ml', 'delta_ap']].values                 # (N, 3) [steps]
+    dq_prev_steps = df[['prev_delta_ins', 'prev_delta_ml', 'prev_delta_ap']].values  # (N, 3) [steps]
+    p_reached = df[['p_reached_x', 'p_reached_y', 'p_reached_z']].values        # (N, 3) [mm]
+    current_q = df[['current_ins', 'current_ml', 'current_ap']].values          # (N, 3) [steps]
 
     # Convert motor steps to tendon displacement in mm
     steps_arr = np.array(steps_per_mm, dtype=np.float64)
-    dq_mm = dq_steps / steps_arr                                          # (N, 3) [mm]
+    dq_mm = dq_steps / steps_arr                                                # (N, 3) [mm]
 
     # Invert analytical Jacobian (which maps mm_tip -> mm_tendon)
     J_matrices = J_flat.reshape(-1, 3, 3)
-    inv_J_matrices = np.linalg.pinv(J_matrices)                           # (N, 3, 3)
+    inv_J_matrices = np.linalg.pinv(J_matrices)                                 # (N, 3, 3)
 
     # Incremental linear model prediction: J^-1 @ dq_mm
-    inv_J_dq_mm = np.einsum('nij,nj->ni', inv_J_matrices, dq_mm)          # (N, 3) [mm]
+    inv_J_dq_mm = np.einsum('nij,nj->ni', inv_J_matrices, dq_mm)                # (N, 3) [mm]
 
     # Real Cartesian displacement
-    dp_real = p_reached - p_start                                         # (N, 3) [mm]
+    dp_real = p_reached - p_start                                               # (N, 3) [mm]
 
     # Target residual: NN_target = p_reached - p_start - J^-1 @ dq_mm
-    nn_target = dp_real - inv_J_dq_mm                                     # (N, 3) [mm]
+    nn_target = dp_real - inv_J_dq_mm                                           # (N, 3) [mm]
 
     # Filter extreme singular outliers from J^-1 if tip passed very close to (0, 0, z)
     valid_mask = np.linalg.norm(nn_target, axis=1) < 100.0
@@ -97,11 +107,13 @@ def load_and_prepare_data(
         J_flat = J_flat[valid_mask]
         dp_real = dp_real[valid_mask]
         current_q = current_q[valid_mask]
+        dq_prev_steps = dq_prev_steps[valid_mask]
         nn_target = nn_target[valid_mask]
         df = df[valid_mask].reset_index(drop=True)
 
-    # Feature vector X (18 dims): [p_start (3), J_flat (9), dp (3), current_q (3)]
-    X = np.hstack([p_start, J_flat, dp_real, current_q])
+    # Feature vector X (21 dims):
+    # [p_start (3), J_flat (9), dp (3), current_q (3), dq_prev_steps (3)]
+    X = np.hstack([p_start, J_flat, dp_real, current_q, dq_prev_steps])
     y = nn_target
 
     stratify_labels = df['mode'].values if ('mode' in df.columns and use_all_modes) else None
@@ -203,7 +215,7 @@ def train_model(
 
 
 if __name__ == '__main__':
-   # Exact values from config.yaml (dl_to_steps)
+    # Exact values from config.yaml (dl_to_steps)
     STEPS_PER_MM = (100.0, -40.0, 40.0)
 
     train_model(
