@@ -126,7 +126,7 @@ def main():
     os.makedirs(log_dir, exist_ok=True)
     csv_file = os.path.join(log_dir, f"nn_timed_dataset_{time.strftime('%Y%m%d_%H%M%S')}.csv")
 
-    DURATION_SECONDS = 1800.0  # Example: 5 minutes (300 seconds)
+    DURATION_SECONDS = 1800.0
 
     with open(csv_file, mode='w', newline='') as f:
         writer = csv.writer(f)

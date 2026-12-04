@@ -68,11 +68,12 @@ def load_and_prepare_data(csv_pattern="data_logs/nn_timed_dataset_*.csv", use_al
 
     # Reshape J to (N, 3, 3)
     J_matrices = J_flat.reshape(-1, 3, 3)
+    inv_J_matrices = np.linalg.pinv(J_matrices)  # (N, 3, 3)
 
     # Compute target from: dq = J^-1 * (p_reached - NN)  ==>  NN = p_reached - J @ dq
     # (If your analytical J maps dx -> dq directly, swap J_matrices with np.linalg.pinv(J_matrices))
-    J_dq = np.einsum('nij,nj->ni', J_matrices, dq)
-    nn_target = p_reached - J_dq  # (N, 3)
+    inv_J_dq = np.einsum('nij,nj->ni', inv_J_matrices, dq)
+    nn_target = p_reached - inv_J_dq  # (N, 3)
 
     # Feature vector X (18 dims): [p_start (3), J_flat (9), p_reached (3), current_q (3)]
     X = np.hstack([p_start, J_flat, p_reached, current_q])
