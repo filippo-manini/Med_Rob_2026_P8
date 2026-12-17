@@ -51,9 +51,9 @@ class ArduinoCommunicator():
         self.ML_MAX=1000
         self.AP_MIN=-1000
         self.AP_MAX=1000
-        self.ML_speed = 20
-        self.AP_speed = 20
-        self.INS_speed = 100
+        self.ML_speed = 50
+        self.AP_speed =50
+        self.INS_speed = 300
     
     
     def check_CC_parameters(self,delta_steps):
