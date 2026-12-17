@@ -52,7 +52,44 @@ def is_too_close(candidate_q, visited_list, radii):
     return np.any(normalized_dists < 1.0)
 
 
-def compute_coverage_from_csv(csv_path, limits_min=(0, 0, 0), limits_max=(5000, 900, 850), grid_bins=(6, 4, 4), only_explore=False):
+def pick_least_visited_target(visited_list, limits_min, limits_max, grid_bins=(6, 4, 4)):
+    """
+    Selects a global target inside one of the least-explored 3D workspace voxels
+    to maximize coverage uniformly without wasting travel time.
+    """
+    edges = [
+        np.linspace(l_min, l_max, n_bins + 1)
+        for l_min, l_max, n_bins in zip(limits_min, limits_max, grid_bins)
+    ]
+    counts = np.zeros(grid_bins, dtype=int)
+
+    if visited_list:
+        pts = np.array(visited_list)
+        idx_0 = np.clip(np.digitize(pts[:, 0], edges[0]) - 1, 0, grid_bins[0] - 1)
+        idx_1 = np.clip(np.digitize(pts[:, 1], edges[1]) - 1, 0, grid_bins[1] - 1)
+        idx_2 = np.clip(np.digitize(pts[:, 2], edges[2]) - 1, 0, grid_bins[2] - 1)
+        np.add.at(counts, (idx_0, idx_1, idx_2), 1)
+
+    min_count = counts.min()
+    candidate_voxels = np.argwhere(counts == min_count)
+    chosen_voxel = candidate_voxels[np.random.randint(len(candidate_voxels))]
+
+    target_q = np.array([
+        np.random.randint(int(np.ceil(edges[ax][chosen_voxel[ax]])),
+                          int(np.floor(edges[ax][chosen_voxel[ax] + 1])) + 1)
+        for ax in range(3)
+    ], dtype=int)
+
+    return np.clip(target_q, limits_min, limits_max)
+
+
+def compute_coverage_from_csv(
+    csv_path,
+    limits_min=(0, -900, -850),
+    limits_max=(5000, 0, 0),
+    grid_bins=(6, 4, 4),
+    only_explore=False
+):
     df = pd.read_csv(csv_path)
 
     if only_explore and 'mode' in df.columns:
@@ -65,7 +102,6 @@ def compute_coverage_from_csv(csv_path, limits_min=(0, 0, 0), limits_max=(5000, 
     voxel_df = pd.DataFrame()
 
     for col, l_min, l_max, n_bins in zip(cols, limits_min, limits_max, grid_bins):
-        # Discretize each axis into equal-width bins
         voxel_df[col] = pd.cut(
             df[col],
             bins=np.linspace(l_min, l_max, n_bins + 1),
@@ -73,7 +109,6 @@ def compute_coverage_from_csv(csv_path, limits_min=(0, 0, 0), limits_max=(5000, 
             include_lowest=True
         )
 
-    # Drop any out-of-bounds rows (NaN) and count unique 3D voxels
     unique_voxels = voxel_df.dropna().drop_duplicates()
     total_voxels = int(np.prod(grid_bins))
     coverage_pct = (len(unique_voxels) / total_voxels) * 100.0
@@ -85,8 +120,8 @@ def main():
     # =========================================================================
     # 1. INITIALIZE ROS NODES & MODULES + CALIBRATION FLAG
     # =========================================================================
-    #rp.init_node('timed_random_dataset_acquisition', anonymous=True)
-    
+    # rp.init_node('timed_random_dataset_acquisition', anonymous=True)
+
     communicator = ArduinoCommunicator()
 
     calib_dir = os.path.join(os.path.dirname(__file__), 'calibration')
@@ -148,44 +183,50 @@ def main():
         # Cumulative motor step tracker [INS, ML, AP]
         current_q = np.array([0, 0, 0], dtype=int)
         visited_q = []  # Only stores points from EXPLORE mode
-        
+
+        # Hysteresis compensation constants [INS, ML, AP]
+        HYSTERESIS_STEPS = np.array([0, 192, 65], dtype=int)
+        # Track last nonzero movement direction (-1 or +1) for ML (idx 1) and AP (idx 2)
+        last_dir = np.array([0, 0, 0], dtype=int)
+
         # Physical workspace limits in motor steps
-        LIMITS_MIN = np.array([0, -900, -850])             # [INS_min, ML_min, AP_min]
-        LIMITS_MAX = np.array([5000, 0, 0])      # [INS_max, ML_max, AP_max]
-        
-        # Exclusion radius per axis [INS, ML, AP] to force spatial variability
-        EXCLUSION_RADII = np.array([150.0, 25.0, 25.0])
+        LIMITS_MIN = np.array([0, -900, -850])
+        LIMITS_MAX = np.array([5000, 0, 0])
+        GRID_BINS = (6, 4, 4)
+
+        # Exclusion radius per axis [INS, ML, AP] to force local spatial variability
+        EXCLUSION_RADII = np.array([90.0, 15.0, 15.0])
         MAX_RETRIES = 50
 
-        # Maximum step increment per iteration during global travel
-        MAX_TRAVEL_STEP = np.array([400, 40, 40])
+        # Larger travel step so fewer samples are spent in transit
+        MAX_TRAVEL_STEP = np.array([750, 80, 80])
 
-        # Define local exploration ranges (excluding dead-zone steps)
+        # Local exploration ranges aligned with closed-loop control regime
         INSERTION_RANGE = np.concatenate([
-            np.arange(-400, -199),
-            np.arange(200, 401)
+            np.arange(-250, -49),
+            np.arange(50, 251)
         ])
 
         ML_AP_RANGE = np.concatenate([
-            np.arange(-40, -19),
-            np.arange(20, 41)
+            np.arange(-30, -7),
+            np.arange(8, 31)
         ])
 
         # Hybrid state machine variables ("TRAVEL" -> "EXPLORE")
         mode = "TRAVEL"
-        target_q = np.random.randint(LIMITS_MIN, LIMITS_MAX + 1)
+        target_q = pick_least_visited_target(visited_q, LIMITS_MIN, LIMITS_MAX, GRID_BINS)
         local_steps_left = 0
-        LOCAL_BURST_MIN = 10
-        LOCAL_BURST_MAX = 20
-        
+        LOCAL_BURST_MIN = 20
+        LOCAL_BURST_MAX = 35
+
         start_time = time.time()
         valid_samples = 0
 
         # =====================================================================
-        # 3. START HYBRID ACQUISITION LOOP (GOVERNED BY TIME X)
+        # 3. START HYBRID ACQUISITION LOOP
         # =====================================================================
         while (time.time() - start_time) < DURATION_SECONDS and not rp.is_shutdown():
-            
+
             if processor.tip_pose is None:
                 rp.sleep(0.05)
                 continue
@@ -212,41 +253,60 @@ def main():
             elif mode == "EXPLORE":
                 if local_steps_left <= 0:
                     mode = "TRAVEL"
-                    # Pick a new global target outside the exclusion radius of explored points
-                    for _ in range(MAX_RETRIES):
-                        candidate_target = np.random.randint(LIMITS_MIN, LIMITS_MAX + 1)
-                        if not is_too_close(candidate_target, visited_q, EXCLUSION_RADII):
-                            break
-                    target_q = candidate_target
-                    print(f"\n[MODE SWITCH] Local burst finished. Traveling to new global target: {target_q}...")
+                    target_q = pick_least_visited_target(visited_q, LIMITS_MIN, LIMITS_MAX, GRID_BINS)
+                    print(f"\n[MODE SWITCH] Local burst finished. Traveling to least-visited target: {target_q}...")
                     continue
 
-                # Sample random local actuations within limits and outside exclusion radius
+                def compute_hyst_delta(dq):
+                    h_delta = np.array([0, 0, 0], dtype=int)
+                    for axis in (1, 2):
+                        new_dir = int(np.sign(dq[axis]))
+                        if new_dir != 0 and last_dir[axis] != 0 and new_dir != last_dir[axis]:
+                            h_delta[axis] = new_dir * HYSTERESIS_STEPS[axis]
+                    return h_delta
+
+                # Sample random local actuations within limits (including hysteresis) and outside exclusion radius
                 found_valid = False
+                hyst_delta = np.array([0, 0, 0], dtype=int)
                 for _ in range(MAX_RETRIES):
                     delta_q = np.array([
                         np.random.choice(INSERTION_RANGE),
                         np.random.choice(ML_AP_RANGE),
                         np.random.choice(ML_AP_RANGE)
                     ])
-                    proposed_q = current_q + delta_q
+                    cand_hyst = compute_hyst_delta(delta_q)
+                    after_hyst_q = current_q + cand_hyst
+                    proposed_q = after_hyst_q + delta_q
 
-                    if np.all(proposed_q >= LIMITS_MIN) and np.all(proposed_q <= LIMITS_MAX):
+                    if (np.all(after_hyst_q >= LIMITS_MIN) and np.all(after_hyst_q <= LIMITS_MAX) and
+                            np.all(proposed_q >= LIMITS_MIN) and np.all(proposed_q <= LIMITS_MAX)):
                         if not is_too_close(proposed_q, visited_q, EXCLUSION_RADII):
+                            hyst_delta = cand_hyst
                             found_valid = True
                             break
 
-                # Fallback if local area is saturated: accept any move within limits
+                # Fallback if local area is saturated: clamp hysteresis and move safely to limits
                 if not found_valid:
-                    while not rp.is_shutdown():
+                    for _ in range(MAX_RETRIES):
                         delta_q = np.array([
                             np.random.choice(INSERTION_RANGE),
                             np.random.choice(ML_AP_RANGE),
                             np.random.choice(ML_AP_RANGE)
                         ])
-                        proposed_q = current_q + delta_q
-                        if np.all(proposed_q >= LIMITS_MIN) and np.all(proposed_q <= LIMITS_MAX):
+                        cand_hyst = compute_hyst_delta(delta_q)
+                        after_hyst_q = np.clip(current_q + cand_hyst, LIMITS_MIN, LIMITS_MAX)
+                        cand_hyst = after_hyst_q - current_q
+                        proposed_q = np.clip(after_hyst_q + delta_q, LIMITS_MIN, LIMITS_MAX)
+                        delta_q = proposed_q - after_hyst_q
+
+                        if np.any(delta_q != 0):
+                            hyst_delta = cand_hyst
                             break
+
+                if np.any(hyst_delta != 0):
+                    communicator.send_steps(hyst_delta)
+                    current_q = current_q + hyst_delta
+                    rp.sleep(0.3)
 
                 local_steps_left -= 1
 
@@ -260,7 +320,13 @@ def main():
 
             # 1) MOVE ROBOT
             communicator.send_steps(delta_q)
-            current_q = proposed_q.copy()
+            current_q = current_q + delta_q
+
+            # Update last nonzero direction for ML and AP
+            for axis in (1, 2):
+                if delta_q[axis] != 0:
+                    last_dir[axis] = int(np.sign(delta_q[axis]))
+
             if mode == "EXPLORE":
                 visited_q.append(current_q.copy())
 
@@ -286,16 +352,16 @@ def main():
             f.flush()
 
     print(f"\n[DONE] Time elapsed ({DURATION_SECONDS}s). Total valid samples collected: {valid_samples}.")
-    
+
     cov_all, visited_all, total = compute_coverage_from_csv(
-        csv_file, limits_min=LIMITS_MIN, limits_max=LIMITS_MAX, grid_bins=(6, 4, 4), only_explore=False
+        csv_file, limits_min=LIMITS_MIN, limits_max=LIMITS_MAX, grid_bins=GRID_BINS, only_explore=False
     )
     cov_exp, visited_exp, _ = compute_coverage_from_csv(
-        csv_file, limits_min=LIMITS_MIN, limits_max=LIMITS_MAX, grid_bins=(6, 4, 4), only_explore=True
+        csv_file, limits_min=LIMITS_MIN, limits_max=LIMITS_MAX, grid_bins=GRID_BINS, only_explore=True
     )
     print(f"[STATS] Workspace coverage (ALL):     {cov_all:.2f}% ({visited_all}/{total} regions)")
     print(f"[STATS] Workspace coverage (EXPLORE): {cov_exp:.2f}% ({visited_exp}/{total} regions)")
-    
+
     print("[DONE] Resetting motors to home position...")
     communicator.send_reset_command()
 
