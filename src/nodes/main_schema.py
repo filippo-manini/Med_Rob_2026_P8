@@ -208,8 +208,8 @@ def main():
         ])
 
         ML_AP_RANGE = np.concatenate([
-            np.arange(-40, -19),
-            np.arange(20, 41)
+            np.arange(-50, -19),
+            np.arange(20, 51)
         ])
 
         # Hybrid state machine variables ("TRAVEL" -> "EXPLORE")
