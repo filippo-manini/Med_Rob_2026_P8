@@ -203,13 +203,13 @@ def main():
 
         # Local exploration ranges aligned with closed-loop control regime
         INSERTION_RANGE = np.concatenate([
-            np.arange(-250, -49),
-            np.arange(50, 251)
+            np.arange(-400, -199),
+            np.arange(200, 401)
         ])
 
         ML_AP_RANGE = np.concatenate([
-            np.arange(-30, -7),
-            np.arange(8, 31)
+            np.arange(-40, -19),
+            np.arange(20, 41)
         ])
 
         # Hybrid state machine variables ("TRAVEL" -> "EXPLORE")
