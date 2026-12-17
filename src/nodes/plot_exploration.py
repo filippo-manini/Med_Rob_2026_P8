@@ -136,7 +136,7 @@ def plot_workspace_exploration(
 
 if __name__ == '__main__':
     plot_workspace_exploration(
-        csv_path="data_logs/nn_timed_dataset_20261203_174104.csv",
+        csv_path="data_logs/nn_timed_dataset_20261217_160220.csv",
         limits_min=(0, -900, -850),
         limits_max=(5000, 0, 0),
         grid_bins=(6, 4, 4)

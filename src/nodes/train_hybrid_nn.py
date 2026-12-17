@@ -22,12 +22,12 @@ class HybridCatheterNN(nn.Module):
             nn.SiLU(),
             nn.Dropout(0.1),
 
-            nn.Linear(128, 128),
-            nn.LayerNorm(128),
+            nn.Linear(128, 256),
+            nn.LayerNorm(256),
             nn.SiLU(),
             nn.Dropout(0.1),
 
-            nn.Linear(128, 64),
+            nn.Linear(256, 64),
             nn.SiLU(),
 
             nn.Linear(64, output_dim)
