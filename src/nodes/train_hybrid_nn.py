@@ -77,7 +77,7 @@ def load_and_prepare_data(
                  'J21', 'J22', 'J23',
                  'J31', 'J32', 'J33']].values                                   # (N, 9)
     dq_steps = df[['delta_ins', 'delta_ml', 'delta_ap']].values                 # (N, 3) [steps]
-    dq_prev_steps = df[['prev_delta_ins', 'prev_delta_ml', 'prev_delta_ap']].values  # (N, 3) [steps]
+    # dq_prev_steps = df[['prev_delta_ins', 'prev_delta_ml', 'prev_delta_ap']].values  # (N, 3) [steps]
     p_reached = df[['p_reached_x', 'p_reached_y', 'p_reached_z']].values        # (N, 3) [mm]
     current_q = df[['current_ins', 'current_ml', 'current_ap']].values          # (N, 3) [steps]
 
@@ -107,13 +107,13 @@ def load_and_prepare_data(
         J_flat = J_flat[valid_mask]
         dp_real = dp_real[valid_mask]
         current_q = current_q[valid_mask]
-        dq_prev_steps = dq_prev_steps[valid_mask]
+        # dq_prev_steps = dq_prev_steps[valid_mask]
         nn_target = nn_target[valid_mask]
         df = df[valid_mask].reset_index(drop=True)
 
     # Feature vector X (21 dims):
     # [p_start (3), J_flat (9), dp (3), current_q (3), dq_prev_steps (3)]
-    X = np.hstack([p_start, J_flat, dp_real, current_q, dq_prev_steps])
+    X = np.hstack([p_start, J_flat, dp_real, current_q])  # , dq_prev_steps])
     y = nn_target
 
     stratify_labels = df['mode'].values if ('mode' in df.columns and use_all_modes) else None
