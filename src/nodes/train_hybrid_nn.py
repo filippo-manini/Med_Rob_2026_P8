@@ -14,7 +14,7 @@ from sklearn.preprocessing import StandardScaler
 
 # 1. NEURAL NETWORK ARCHITECTURE (MLP for Residual Displacement Compensation)
 class HybridCatheterNN(nn.Module):
-    def __init__(self, input_dim=21, output_dim=3):
+    def __init__(self, input_dim=18, output_dim=3):
         super().__init__()
         self.net = nn.Sequential(
             nn.Linear(input_dim, 128),
@@ -99,12 +99,14 @@ def load_and_prepare_data(
     nn_target = dp_real - inv_J_dq_mm                                           # (N, 3) [mm]
 
     # Filter extreme singular outliers from J^-1 if tip passed very close to (0, 0, z)
-    valid_mask = np.linalg.norm(nn_target, axis=1) < 100.0
+    # valid_mask = np.linalg.norm(nn_target, axis=1) < 100.0
+    valid_mask = np.linalg.norm(nn_target, axis=1) < 45.0
     if not np.all(valid_mask):
         removed = np.sum(~valid_mask)
         print(f"[DATA] Filtered {removed} outlier sample(s) near Jacobian singularity.")
         p_start = p_start[valid_mask]
         J_flat = J_flat[valid_mask]
+        dq_steps = dq_steps[valid_mask]
         dp_real = dp_real[valid_mask]
         current_q = current_q[valid_mask]
         # dq_prev_steps = dq_prev_steps[valid_mask]
@@ -113,7 +115,8 @@ def load_and_prepare_data(
 
     # Feature vector X (21 dims):
     # [p_start (3), J_flat (9), dp (3), current_q (3), dq_prev_steps (3)]
-    X = np.hstack([p_start, J_flat, dp_real, current_q])  # , dq_prev_steps])
+    # X = np.hstack([p_start, J_flat, dp_real, current_q])  # , dq_prev_steps])
+    X = np.hstack([p_start, J_flat, dq_steps, current_q])
     y = nn_target
 
     stratify_labels = df['mode'].values if ('mode' in df.columns and use_all_modes) else None
@@ -125,7 +128,7 @@ def train_model(
     csv_pattern="data_logs/nn_timed_dataset_*.csv",
     save_dir="trained_models",
     steps_per_mm=(100.0, -40.0, 40.0),
-    epochs=250,
+    epochs=300,
     batch_size=64,
     lr=1e-3,
     use_all_modes=True
@@ -222,8 +225,8 @@ if __name__ == '__main__':
         csv_pattern="data_logs/nn_timed_dataset_*.csv",
         save_dir="trained_models",
         steps_per_mm=STEPS_PER_MM,
-        epochs=250,
+        epochs=300,
         batch_size=64,
         lr=1e-3,
-        use_all_modes=True
+        use_all_modes= True
     )
