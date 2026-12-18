@@ -14,7 +14,7 @@ from sklearn.preprocessing import StandardScaler
 
 # 1. NEURAL NETWORK ARCHITECTURE (MLP for Residual Displacement Compensation)
 class HybridCatheterNN(nn.Module):
-    def __init__(self, input_dim=18, output_dim=3):
+    def __init__(self, input_dim=21, output_dim=3):
         super().__init__()
         self.net = nn.Sequential(
             nn.Linear(input_dim, 128),
@@ -77,7 +77,7 @@ def load_and_prepare_data(
                  'J21', 'J22', 'J23',
                  'J31', 'J32', 'J33']].values                                   # (N, 9)
     dq_steps = df[['delta_ins', 'delta_ml', 'delta_ap']].values                 # (N, 3) [steps]
-    # dq_prev_steps = df[['prev_delta_ins', 'prev_delta_ml', 'prev_delta_ap']].values  # (N, 3) [steps]
+    dq_prev_steps = df[['prev_delta_ins', 'prev_delta_ml', 'prev_delta_ap']].values  # (N, 3) [steps]
     p_reached = df[['p_reached_x', 'p_reached_y', 'p_reached_z']].values        # (N, 3) [mm]
     current_q = df[['current_ins', 'current_ml', 'current_ap']].values          # (N, 3) [steps]
 
@@ -109,14 +109,13 @@ def load_and_prepare_data(
         dq_steps = dq_steps[valid_mask]
         dp_real = dp_real[valid_mask]
         current_q = current_q[valid_mask]
-        # dq_prev_steps = dq_prev_steps[valid_mask]
+        dq_prev_steps = dq_prev_steps[valid_mask]
         nn_target = nn_target[valid_mask]
         df = df[valid_mask].reset_index(drop=True)
 
     # Feature vector X (21 dims):
     # [p_start (3), J_flat (9), dp (3), current_q (3), dq_prev_steps (3)]
-    # X = np.hstack([p_start, J_flat, dp_real, current_q])  # , dq_prev_steps])
-    X = np.hstack([p_start, J_flat, dq_steps, current_q])
+    X = np.hstack([p_start, J_flat, dq_steps, current_q, dq_prev_steps])
     y = nn_target
 
     stratify_labels = df['mode'].values if ('mode' in df.columns and use_all_modes) else None
@@ -141,9 +140,23 @@ def train_model(
         csv_pattern, steps_per_mm=steps_per_mm, use_all_modes=use_all_modes
     )
 
-    X_train, X_val, y_train, y_val = train_test_split(
-        X, y, test_size=0.2, random_state=42, stratify=stratify_labels
-    )
+    # X_train, X_val, y_train, y_val = train_test_split(
+    #    X, y, test_size=0.2, random_state=42, stratify=stratify_labels
+    # )
+   
+    # Stress test: exclude a small spherical region in the workspace for validation to test generalization.
+    p_start = X[:, :3]
+    CENTER = np.array([56.0, -28.0, -20.0])  # point in mm around which to exclude validation samples
+    RADIUS_MM = 5.0                          # exclude a sphere of radius 5 mm around this point for validation
+
+    dists = np.linalg.norm(p_start - CENTER, axis=1)
+    val_mask = dists < RADIUS_MM
+    train_mask = ~val_mask
+
+    X_train, y_train = X[train_mask], y[train_mask]
+    X_val, y_val = X[val_mask], y[val_mask]
+
+    print(f"[SPLIT] Spatial stress test (sphere r={RADIUS_MM}mm at {CENTER}) -> Train: {len(X_train)} | Val (excluded): {len(X_val)}")
 
     scaler_X = StandardScaler()
     scaler_y = StandardScaler()
